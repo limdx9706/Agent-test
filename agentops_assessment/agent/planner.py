@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from agentops_assessment.agent.fake_llm import FakeLLM
+from agentops_assessment.agent.real_llm import LLMProtocol, create_llm
 
 
 @dataclass(frozen=True)
@@ -15,8 +15,8 @@ class PlanStep:
 
 
 class Planner:
-    def __init__(self, llm: FakeLLM | None = None) -> None:
-        self.llm = llm or FakeLLM()
+    def __init__(self, llm: LLMProtocol | None = None) -> None:
+        self.llm = llm or create_llm()
 
     def create_plan(self, prompt: str, context: dict[str, Any] | None = None) -> list[PlanStep]:
         """为业务请求创建多步骤工具计划。

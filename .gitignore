@@ -14,3 +14,5 @@ dist/
 build/
 *.egg-info/
 .env
+# docs/ 是本地学习笔记，不提交（用户要求）
+docs/
