@@ -80,8 +80,11 @@ class TestCreateLLM:
         llm = create_llm(provider="fake")
         assert llm.__class__.__name__ == "FakeLLM"
 
-    def test_explicit_real_without_config_raises(self):
+    def test_explicit_real_without_config_raises(self, monkeypatch):
         from agentops_assessment.agent.real_llm import create_llm
+
+        monkeypatch.delenv("LLM_API_KEY", raising=False)
+        monkeypatch.delenv("LLM_BASE_URL", raising=False)
 
         with pytest.raises(ValueError, match="LLM_API_KEY"):
             create_llm(provider="real", base_url="", api_key="")
@@ -140,13 +143,17 @@ class TestPlannerLLMInjection:
         assert planner.llm.__class__.__name__ == "RealLLM"
 
     def test_planner_create_plan_still_returns_placeholder(self):
-        """确认 Planner 的占位逻辑没有被破坏。"""
+        """确认无 LLM 时 Planner 仍能生成基于规则的计划。"""
         from agentops_assessment.agent.planner import Planner
 
         planner = Planner()
         plan = planner.create_plan("分析 SKU-001 库存异常")
         assert len(plan) >= 1
-        assert plan[0].tool_name == "llm.summarize"
+        # 无 LLM 时走基于规则的 fallback，返回真实工具步骤
+        assert plan[0].tool_name in {
+            "erp.get_inventory", "bi.get_sales", "supplier.get_risk",
+            "knowledge.search", "oa.create_approval_draft",
+        }
 
 
 # ===========================================================================

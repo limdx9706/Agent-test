@@ -10,7 +10,7 @@ class FakeLLM:
     token 估算的地方，都可以使用这个类。
     """
 
-    def complete(self, prompt: str) -> dict:
+    def complete(self, prompt: str, system_prompt: str | None = None) -> dict:
         digest = hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:12]
         return {
             "text": f"fake-llm-response:{digest}",

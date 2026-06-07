@@ -47,7 +47,7 @@ class RealLLM:
         base_url: str | None = None,
         api_key: str | None = None,
         model: str | None = None,
-        timeout: int = 60,
+        timeout: int = 120,
     ) -> None:
         # 延迟导入，没装 openai 包时不会在 import 阶段报错
         try:
@@ -77,28 +77,120 @@ class RealLLM:
             timeout=self.timeout,
         )
 
-    def complete(self, prompt: str) -> dict[str, Any]:
-        """调用 LLM 并返回统一格式的结果。"""
-        messages = [{"role": "user", "content": prompt}]
+    def complete(
+        self,
+        prompt: str,
+        system_prompt: str | None = None,
+        tools: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """调用 LLM 并返回统一格式的结果。
+
+        Args:
+            prompt: 用户消息内容
+            system_prompt: 可选的系统提示词，用于约束 LLM 的输出格式和行为
+            tools: OpenAI function calling 格式的工具列表。传入时使用
+                     tool_choice="required" 强制 LLM 调用工具。
+        """
+        messages = []
+        if system_prompt:
+            messages.append({"role": "system", "content": system_prompt})
+        messages.append({"role": "user", "content": prompt})
+
+        kwargs: dict[str, Any] = {
+            "model": self.model,
+            "messages": messages,
+            "temperature": 0,
+        }
+        if tools:
+            kwargs["tools"] = tools
+            kwargs["tool_choice"] = "required"
 
         start = time.time()
-        response = self.client.chat.completions.create(
-            model=self.model,
-            messages=messages,
-            temperature=0,
-        )
+        response = self.client.chat.completions.create(**kwargs)
         elapsed = time.time() - start
 
         choice = response.choices[0]
-        text = choice.message.content or ""
-
-        # 兼容不同 API 返回的 usage 字段
         usage = response.usage
         prompt_tokens = usage.prompt_tokens if usage else 0
         completion_tokens = usage.completion_tokens if usage else 0
 
+        # 如果 LLM 返回了 tool_calls，提取第一个的参数作为 JSON
+        tool_calls = choice.message.tool_calls
+        if tool_calls:
+            import json
+            raw_args = tool_calls[0].function.arguments
+            text = json.loads(raw_args) if raw_args else ""
+        else:
+            text = choice.message.content or ""
+
         return {
-            "text": text,
+            "text": text if isinstance(text, str) else json.dumps(text, ensure_ascii=False),
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "model": self.model,
+            "elapsed_seconds": round(elapsed, 2),
+        }
+
+    def chat(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        temperature: float = 0,
+    ) -> dict[str, Any]:
+        """多轮对话接口，供 SmartExecutor 逐步调用。
+
+        与 complete() 的区别：
+        - complete() 接受单条 prompt，内部构造 messages，tool_choice=required
+        - chat() 接受完整 messages 列表，调用者管理对话历史
+        - chat() 返回原始 tool_calls 结构，不自动解析为 text
+        - tool_choice="auto"，LLM 可以选择不调工具
+
+        Returns:
+            {
+                "content": str | None,
+                "tool_calls": [{"id", "function": {"name", "arguments"}}] | None,
+                "prompt_tokens": int,
+                "completion_tokens": int,
+            }
+        """
+        import json as _json
+
+        kwargs: dict[str, Any] = {
+            "model": self.model,
+            "messages": messages,
+            "temperature": temperature,
+        }
+        if tools:
+            kwargs["tools"] = tools
+            kwargs["tool_choice"] = "auto"
+
+        start = time.time()
+        response = self.client.chat.completions.create(**kwargs)
+        elapsed = time.time() - start
+
+        choice = response.choices[0]
+        usage = response.usage
+        prompt_tokens = usage.prompt_tokens if usage else 0
+        completion_tokens = usage.completion_tokens if usage else 0
+
+        # 提取原始 tool_calls 结构
+        raw_tool_calls = choice.message.tool_calls
+        tool_calls = None
+        if raw_tool_calls:
+            tool_calls = [
+                {
+                    "id": tc.id,
+                    "function": {
+                        "name": tc.function.name,
+                        "arguments": tc.function.arguments,
+                    },
+                }
+                for tc in raw_tool_calls
+            ]
+
+        return {
+            "content": choice.message.content,
+            "tool_calls": tool_calls,
             "prompt_tokens": prompt_tokens,
             "completion_tokens": completion_tokens,
             "model": self.model,
